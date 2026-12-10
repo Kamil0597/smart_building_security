@@ -40,28 +40,85 @@ const SENSORS = [
 
 type SensorReadings = Record<string, number | boolean>;
 
+
+
+
+
+
+
+
+type SensorInfo = {
+  id: string;
+  type: string;
+  enabled: boolean;
+  blocked: boolean;
+};
+
+const SENSOR_TYPES: Record<string, { name: string; icon: string }> = {
+  temp: {
+    name: 'Temperature',
+    icon: '🌡️',
+  },
+  motion: {
+    name: 'Motion detector',
+    icon: '🚶',
+  },
+  door: {
+    name: 'Door sensor',
+    icon: '🚪',
+  },
+  window: {
+    name: 'Window sensor',
+    icon: '🪟',
+  },
+  smoke: {
+    name: 'Smoke detector',
+    icon: '🔥',
+  },
+  water: {
+    name: 'Water detector',
+    icon: '💧',
+  },
+};
+
+const SENSOR_ORDER = [
+  'temp',
+  'motion',
+  'door',
+  'window',
+  'smoke',
+  'water',
+];
+
+
+
 function getSensorValue(id: string, readings: SensorReadings) {
   const value = readings[id];
+  const type = id.split('_')[0];
 
   if (value === undefined) {
     return 'WAITING FOR DATA';
   }
 
-  if (id === 'temp_01' && typeof value === 'number') {
+  if (type === 'temp' && typeof value === 'number') {
     return `${value.toFixed(1)} °C`;
   }
 
   if (typeof value === 'boolean') {
-    switch (id) {
-      case 'motion_01':
+    switch (type) {
+      case 'motion':
         return value ? 'MOTION DETECTED' : 'NO MOTION';
-      case 'door_01':
-      case 'window_01':
+
+      case 'door':
+      case 'window':
         return value ? 'OPEN' : 'CLOSED';
-      case 'smoke_01':
+
+      case 'smoke':
         return value ? 'SMOKE DETECTED' : 'CLEAR';
-      case 'water_01':
+
+      case 'water':
         return value ? 'WATER DETECTED' : 'DRY';
+
       default:
         return value ? 'ACTIVE' : 'INACTIVE';
     }
@@ -70,20 +127,33 @@ function getSensorValue(id: string, readings: SensorReadings) {
   return String(value);
 }
 
+
+
+
+
 function isSensorActive(id: string, readings: SensorReadings) {
   const value = readings[id];
+  const type = id.split('_')[0];
 
-  if (id === 'temp_01' && typeof value === 'number') {
+  if (type === 'temp' && typeof value === 'number') {
     return value >= 60;
   }
 
   return value === true;
 }
 
+
+
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [sensorReadings, setSensorReadings] = useState<SensorReadings>({});
   const [mqttConnected, setMqttConnected] = useState(false);
+
+
+  const [sensors, setSensors] = useState<SensorInfo[]>([]);
+
+
 
   React.useEffect(() => {
     const client = connectMqtt();
@@ -97,13 +167,20 @@ export default function App() {
     };
 
     const handleMessage = (topic: string, message: any) => {
-      if (topic === 'building/sensors') {
-        try {
-          const data = JSON.parse(message.toString());
+      try {
+        const data = JSON.parse(message.toString());
+
+        if (topic === 'building/sensors') {
           setSensorReadings(data);
-        } catch (error) {
-          console.log('Sensor data parsing error:', error);
         }
+
+        if (topic === 'building/status') {
+          if (Array.isArray(data.sensors)) {
+            setSensors(data.sensors);
+          }
+        }
+      } catch (error) {
+        console.log('MQTT data parsing error:', error);
       }
     };
 
@@ -263,60 +340,110 @@ export default function App() {
   }
 
   function renderSensors() {
-    return (
-      <>
-        <Text style={styles.pageTitle}>Sensors</Text>
-        <Text style={styles.description}>
-          Monitor all building security devices.
-        </Text>
+      const sortedSensors = [...sensors].sort((a, b) => {
+        const typeA = a.id.split('_')[0];
+        const typeB = b.id.split('_')[0];
 
-        {SENSORS.map(sensor => {
-          const value = getSensorValue(sensor.id, sensorReadings);
-          const active = isSensorActive(sensor.id, sensorReadings);
-          const hasData = sensorReadings[sensor.id] !== undefined;
+        const indexA = SENSOR_ORDER.indexOf(typeA);
+        const indexB = SENSOR_ORDER.indexOf(typeB);
 
-          return (
-            <View key={sensor.id} style={styles.listCard}>
-              <Text style={styles.sensorIcon}>{sensor.icon}</Text>
+        const orderA = indexA === -1
+          ? SENSOR_ORDER.length
+          : indexA;
 
-              <View style={{ flex: 1 }}>
-                <Text style={styles.sensorName}>
-                  {sensor.name}
+        const orderB = indexB === -1
+          ? SENSOR_ORDER.length
+          : indexB;
+
+        if (orderA !== orderB) {
+          return orderA - orderB;
+        }
+
+        return a.id.localeCompare(b.id, undefined, {
+          numeric: true,
+        });
+      });
+
+      return (
+        <>
+          <Text style={styles.pageTitle}>
+            Sensors
+          </Text>
+
+          <Text style={styles.description}>
+            Monitor all {sensors.length} building security devices.
+          </Text>
+
+          {sortedSensors.map(sensor => {
+            const type = sensor.id.split('_')[0];
+            const number = sensor.id.split('_')[1];
+
+            const info = SENSOR_TYPES[type] ?? {
+              name: type,
+              icon: '◉',
+            };
+
+            const value = getSensorValue(
+              sensor.id,
+              sensorReadings
+            );
+
+            const active = isSensorActive(
+              sensor.id,
+              sensorReadings
+            );
+
+            const hasData =
+              sensorReadings[sensor.id] !== undefined;
+
+            return (
+              <View
+                key={sensor.id}
+                style={styles.listCard}
+              >
+                <Text style={styles.sensorIcon}>
+                  {info.icon}
                 </Text>
-                <Text
+
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.sensorName}>
+                    {info.name} {number}
+                  </Text>
+
+                  <Text
+                    style={[
+                      styles.sensorValue,
+                      {
+                        color: !hasData
+                          ? COLORS.muted
+                          : active
+                            ? COLORS.red
+                            : COLORS.green,
+                      },
+                    ]}
+                  >
+                    {value}
+                  </Text>
+                </View>
+
+                <View
                   style={[
-                    styles.sensorValue,
+                    styles.offlineDot,
                     {
-                      color: !hasData
+                      backgroundColor: !hasData
                         ? COLORS.muted
                         : active
                           ? COLORS.red
                           : COLORS.green,
                     },
                   ]}
-                >
-                  {value}
-                </Text>
+                />
               </View>
-
-              <View
-                style={[
-                  styles.offlineDot,
-                  {
-                    backgroundColor: !hasData
-                      ? COLORS.muted
-                      : active
-                        ? COLORS.red
-                        : COLORS.green,
-                  },
-                ]}
-              />
-            </View>
-          );
-        })}
-      </>
-    );
-  }
+            );
+          })}
+        </>
+      );
+    }
 
   function renderAlarms() {
     return (

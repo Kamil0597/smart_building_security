@@ -1,7 +1,7 @@
 
 import mqtt from 'mqtt';
 
-const BROKER_URL = 'ws://192.168.0.30:9001';
+const BROKER_URL = 'ws://192.168.242.229:9001';
 
 export function connectMqtt() {
   const client = mqtt.connect(BROKER_URL, {
