@@ -21,31 +21,33 @@ class SimulationManager:
         self.last_update = time.monotonic()
 
         self.normal_temperature = 22.0
-        self.target_temperature = 22.0
+        self.target_temperatures = {}
+
+        for sensor in self.sensors.sensors.values():
+            if sensor.sensor_type == "temperature":
+                self.target_temperatures[sensor.sensor_id] = self.normal_temperature
 
     def update(self):
         now = time.monotonic()
         dt = now - self.last_update
         self.last_update = now
 
-        # Finish active event
         if self.active_event is not None:
             if now >= self.active_event["end_time"]:
                 self.finish_event()
                 self.next_event_time = now + random.uniform(5, 12)
 
-        # Start new event
         elif now >= self.next_event_time:
             self.start_random_event()
 
-        # Update temperature every cycle
-        self.update_temperature(dt)
+        self.update_temperatures(dt)
 
     def start_random_event(self):
         available = [
             sensor
             for sensor in self.sensors.sensors.values()
             if sensor.enabled
+            and sensor.sensor_type in self.EVENT_DURATIONS
         ]
 
         if not available:
@@ -55,13 +57,9 @@ class SimulationManager:
         sensor = random.choice(available)
         sensor_type = sensor.sensor_type
 
-        duration_range = self.EVENT_DURATIONS.get(sensor_type)
-
-        if duration_range is None:
-            self.next_event_time = time.monotonic() + 10
-            return
-
-        duration = random.uniform(*duration_range)
+        duration = random.uniform(
+            *self.EVENT_DURATIONS[sensor_type]
+        )
 
         self.active_event = {
             "sensor_id": sensor.sensor_id,
@@ -70,7 +68,7 @@ class SimulationManager:
         }
 
         if sensor_type == "temperature":
-            self.target_temperature = random.uniform(65, 85)
+            self.target_temperatures[sensor.sensor_id] = random.uniform(65, 85)
         else:
             sensor.set_value(True)
 
@@ -81,45 +79,53 @@ class SimulationManager:
 
     def finish_event(self):
         event = self.active_event
-
-        sensor = self.sensors.get_sensor(event["sensor_id"])
+        sensor_id = event["sensor_id"]
+        sensor = self.sensors.get_sensor(sensor_id)
 
         if event["type"] == "temperature":
-            self.target_temperature = self.normal_temperature
+            self.target_temperatures[sensor_id] = self.normal_temperature
 
         elif sensor is not None:
             sensor.set_value(False)
 
-        print(f"[SIMULATION] Event finished: {event['sensor_id']}")
+        print(f"[SIMULATION] Event finished: {sensor_id}")
 
         self.active_event = None
 
-    def update_temperature(self, dt):
-        temperature_sensor = next(
-            (
-                sensor
-                for sensor in self.sensors.sensors.values()
-                if sensor.sensor_type == "temperature"
-            ),
-            None
-        )
+    def update_temperatures(self, dt):
+        for sensor in self.sensors.sensors.values():
+            if sensor.sensor_type != "temperature" or not sensor.enabled:
+                continue
 
-        if temperature_sensor is None or not temperature_sensor.enabled:
-            return
+            sensor_id = sensor.sensor_id
+            target = self.target_temperatures.setdefault(
+                sensor_id, self.normal_temperature
+            )
 
-        current = temperature_sensor.value
+            current = sensor.value
 
-        # Heating is faster than cooling
-        rate = 4.0 if self.target_temperature > current else 2.0
+            if target > self.normal_temperature:
+                # Temperature rapidly increases during an event
+                rate = 4.0
+                difference = target - current
+                change = min(rate * dt, difference)
 
-        max_change = rate * dt
-        difference = self.target_temperature - current
+            elif current > 24.0:
+                # Gradual cooling after an event
+                rate = 2.0
+                change = -min(rate * dt, current - 22.0)
 
-        change = max(-max_change, min(max_change, difference))
+            else:
+                # Small natural fluctuations
+                change = random.uniform(-0.12, 0.12) * dt
 
-        # Small natural fluctuations
-        noise = random.uniform(-0.03, 0.03)
+                # Slowly return towards normal temperature
+                change += (self.normal_temperature - current) * 0.03 * dt
 
-        temperature_sensor.set_value(
-            round(current + change + noise, 2)
-        )
+                # Keep normal temperature within reasonable limits
+                new_value = max(20.5, min(23.5, current + change))
+                sensor.set_value(round(new_value, 2))
+                continue
+
+            sensor.set_value(round(current + change, 2))
+
